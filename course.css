@@ -259,12 +259,12 @@
 }
 
 /* 開車循環 */
-.drive-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.drive-levels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
 .drive-levels button { min-width: 0; min-height: 40px; padding: 9px 6px; }
 .drive-levels button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue); }
 .drive-settings { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
 .drive-max-note { color: var(--muted); }
-@media (max-width: 520px) {
+@media (max-width: 519px) {
   .drive-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .drive-settings label { flex-wrap: wrap; justify-content: flex-start; }
 }

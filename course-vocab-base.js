@@ -5,7 +5,7 @@
   const builtInPacks = [STARTER_PACK, JHS1_PACK, JHS2_PACK, JHS3_PACK];
   const builtInWords = builtInPacks.flatMap((pack) =>
     (pack || []).flatMap((level) => level.words || []));
-  const globallyUsed = new Set(COURSE_PACK.flatMap((day) =>
+  const globallyUsed = new Set(COURSE_PACK.filter((day) => day.phase !== 4).flatMap((day) =>
     (day.newWords || []).map((word) => word.t.toLowerCase())));
 
   function phaseDays(phase) {
@@ -65,6 +65,7 @@
           word.ph = globalThis.COURSE_PHONETICS[word.t.toLowerCase()] || "";
         }
       }
+      if (day.phase === 4) continue;
       day.check.vocab = day.newWords.slice(0, 10).map((word) => word.t);
     }
   };

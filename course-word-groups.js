@@ -30,6 +30,7 @@ function addCourseWordGroup(id, label, words) {
     let found = null;
     let firstDay = 91;
     for (const lesson of COURSE_PACK) {
+      if (lesson.phase === 4) continue;
       const word = (lesson.newWords || []).find((item) => item.t.toLowerCase() === text.toLowerCase());
       if (word && lesson.day < firstDay) { found = word; firstDay = lesson.day; }
     }

@@ -333,6 +333,11 @@ body {
 .lock-text { font-size: 1rem; color: #cbd5e1; }
 .lock-current { font-size: 1.5rem; font-weight: 700; min-height: 1.6em; word-break: break-word; }
 .lock-unlock { margin-top: 20px; padding: 16px 28px; }
+.lock-status { font-size: 1.2rem; color: #cbd5e1; }
+.lock-status:empty { display: none; }
+.lock-overlay.drive .lock-unlock { min-height: 88px; width: 80vw; max-width: 640px; font-size: 1.6rem; }
+.loop-cycles { display: flex; align-items: center; gap: 4px; font-size: 0.95rem; color: var(--muted); white-space: nowrap; }
+.loop-cycles input { width: 52px; padding: 8px 4px; border: 1px solid var(--border); border-radius: 8px; font: inherit; text-align: center; }
 
 /* ---- 每日新字 ---- */
 .daily-box {

@@ -12,6 +12,10 @@ const $loopBtn = document.getElementById("loopBtn");
 const $lockOverlay = document.getElementById("lockOverlay");
 const $lockCurrentText = document.getElementById("lockCurrentText");
 const $unlockBtn = document.getElementById("unlockBtn");
+const $lockStatus = document.getElementById("lockStatus");
+const $loopCycles = document.getElementById("loopCycles");
+$loopCycles.value = localStorage.getItem("word_loop_cycles_v1") || 2;
+$loopCycles.addEventListener("change", () => loopCyclesValue());
 const $speed = document.getElementById("speed");
 const $speedVal = document.getElementById("speedVal");
 const $enVoice = document.getElementById("enVoice");
@@ -631,35 +635,112 @@ async function speakItemFull(it) {
   }
 }
 
-function startLoop() {
-  const shown = loopItems();
-  if (!shown.length) {
+// ---- 單字本開車循環：每段英文念 3 遍、中文 1 遍；單字→例句→回覆句，播完設定次數自動停 ----
+const WORD_LOOP_CYCLES_KEY = "word_loop_cycles_v1";
+const WORD_LOOP_GAP_MS = 1000;
+let wordLoopSession = 0;
+let wordLoopOn = false;
+let wordLoopWakeLock = null;
+let wordLoopUtterance = null; // 保留參照，避免語音物件被回收後收不到結束事件
+
+function* wordDriveSteps(list, cycles) {
+  for (let cycle = 1; cycle <= cycles; cycle += 1) {
+    for (let index = 0; index < list.length; index += 1) {
+      const it = list[index];
+      for (const [en, zh] of [[it.text, it.zh], [it.example, it.exampleZh], [it.reply, it.replyZh]]) {
+        if (!en) continue;
+        for (let repeat = 0; repeat < 3; repeat += 1) yield { cycle, index, id: it.id, lang: "en", text: en };
+        if (zh) yield { cycle, index, id: it.id, lang: "zh", text: zh };
+      }
+    }
+  }
+}
+
+function loopCyclesValue() {
+  const n = Math.trunc(Number($loopCycles.value));
+  const cycles = Number.isFinite(n) ? Math.min(99, Math.max(1, n)) : 2;
+  $loopCycles.value = cycles;
+  localStorage.setItem(WORD_LOOP_CYCLES_KEY, cycles);
+  return cycles;
+}
+
+function speakWordLoopStep(step, session) {
+  return new Promise((resolve) => {
+    if (step.lang === "en" && !bestVoice) pickBestVoice();
+    const voice = step.lang === "en" ? getEnVoice() : getZhVoice();
+    const u = new SpeechSynthesisUtterance(step.text);
+    if (voice) u.voice = voice;
+    u.lang = (voice && voice.lang) || (step.lang === "en" ? "en-US" : "zh-TW");
+    u.rate = speechRate;
+    wordLoopUtterance = u;
+    let timer = null;
+    const done = () => {
+      clearTimeout(timer);
+      u.onend = u.onerror = null;
+      if (wordLoopUtterance === u) wordLoopUtterance = null;
+      resolve();
+    };
+    // ponytail: 依字數估寬鬆上限，切到背景收不到 onend 時跳下一句
+    timer = setTimeout(() => {
+      if (wordLoopOn && session === wordLoopSession) window.speechSynthesis.cancel();
+      done();
+    }, Math.max(15000, step.text.length * 650 / Math.max(0.5, speechRate) + 8000));
+    u.onend = u.onerror = done;
+    try { window.speechSynthesis.speak(u); } catch { done(); }
+  });
+}
+
+async function acquireWordLoopWakeLock(session) {
+  if (!navigator.wakeLock || wordLoopWakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (!wordLoopOn || session !== wordLoopSession) { Promise.resolve(lock.release()).catch(() => {}); return; }
+    wordLoopWakeLock = lock;
+    lock.addEventListener("release", () => { if (wordLoopWakeLock === lock) wordLoopWakeLock = null; });
+  } catch { /* 拿不到螢幕鎖照樣播放 */ }
+}
+
+async function startLoop() {
+  const list = loopItems();
+  if (!list.length) {
     alert("目前沒有勾選任何要播放的單字或句子 😊");
     return;
   }
+  if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+    alert("這台裝置不支援語音發音功能。");
+    return;
+  }
+  const cycles = loopCyclesValue();
+  const session = ++wordLoopSession;
   isLooping = true;
+  wordLoopOn = true;
   $loopBtn.classList.add("playing");
   $loopBtn.textContent = "⏹️ 停止播放";
+  $lockOverlay.classList.add("drive");
   $lockOverlay.classList.remove("hidden");
-  let idx = 0;
-
-  const playNext = async () => {
-    if (!isLooping) return;
-    const list = loopItems();
-    if (!list.length) { stopLoop(); return; }
-    if (idx >= list.length) idx = 0; // 循環回到開頭
-    const it = list[idx];
-    highlightRow(it.id);
-    $lockCurrentText.textContent = it.text;
-    await speakItemFull(it);
-    if (!isLooping) return;
-    idx++;
-    loopTimer = setTimeout(playNext, 500); // 每筆間隔
-  };
-
+  acquireWordLoopWakeLock(session);
   window.speechSynthesis.cancel();
-  playNext();
+  const alive = () => wordLoopOn && session === wordLoopSession;
+  let first = true;
+  try {
+    for (const step of wordDriveSteps(list, cycles)) {
+      if (!alive()) return;
+      if (!first) {
+        await new Promise((r) => { loopTimer = setTimeout(r, WORD_LOOP_GAP_MS); });
+        if (!alive()) return;
+      }
+      first = false;
+      highlightRow(step.id);
+      $lockStatus.textContent = `第 ${step.index + 1}／${list.length} 個・第 ${step.cycle}／${cycles} 次循環`;
+      $lockCurrentText.textContent = step.text;
+      await speakWordLoopStep(step, session);
+    }
+  } finally { if (session === wordLoopSession && wordLoopOn) stopLoop(); }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && wordLoopOn) acquireWordLoopWakeLock(wordLoopSession);
+});
 
 // ---- 複習頁循環播放：今日 N 個新字（依每日字數）→ 隨後接已學過的字（勾選資料夾內）----
 // ponytail: 純聽，不存單字本也不動每日進度；playlist 開始時算好一次，循環期間固定
@@ -718,6 +799,13 @@ function stopLoop() {
   if ($dl) { $dl.classList.remove("playing"); $dl.textContent = "🔁 循環播放今日新字"; }
   $lockOverlay.classList.add("hidden");
   clearHighlight();
+  wordLoopOn = false;
+  wordLoopSession += 1;
+  $lockOverlay.classList.remove("drive");
+  $lockStatus.textContent = "";
+  const lock = wordLoopWakeLock;
+  wordLoopWakeLock = null;
+  if (lock) Promise.resolve(lock.release()).catch(() => {});
 }
 
 // ---- 內建單字包直接列在單字本：唯讀、不寫進 localStorage、不同步 Firestore ----

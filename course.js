@@ -1,7 +1,41 @@
 // course.js — 課程頁
-// Day 1–91 課程頁：對話播放、測驗、錄音、階段擋關與跨裝置同步。
+// Day 1–126 課程頁：對話播放、測驗、錄音、階段擋關與跨裝置同步。
 
 const TOTAL_DAYS = 91;
+const TRAVEL_START_DAY = 92;
+const TRAVEL_END_DAY = 126;
+const COURSE_TRACK_KEY = "course_track_v1";
+let courseTrack = localStorage.getItem(COURSE_TRACK_KEY) === "travel" ? "travel" : "main";
+
+function isTravelDay(day) { return day >= TRAVEL_START_DAY && day <= TRAVEL_END_DAY; }
+function isTravelUnlocked() { return isDayPassed(70); }
+function trackStart(day) { return isTravelDay(day) ? TRAVEL_START_DAY : 1; }
+function trackEnd(day) { return isTravelDay(day) ? TRAVEL_END_DAY : TOTAL_DAYS; }
+function nextDayForTrack(day) { return isTravelDay(day) ? courseState.travelNextDay : courseState.nextLearningDay; }
+function canEnterDay(day) {
+  if (!Number.isInteger(day) || day < 1 || day > TRAVEL_END_DAY) return false;
+  if (isTravelDay(day) && !isTravelUnlocked()) return false;
+  return day <= nextDayForTrack(day);
+}
+function restoreTrackDay() {
+  if (courseTrack === "travel" && !isTravelUnlocked()) courseTrack = "main";
+  localStorage.setItem(COURSE_TRACK_KEY, courseTrack);
+  currentDay = courseTrack === "travel" ? courseState.travelNextDay : courseState.nextLearningDay;
+}
+function enterDay(day) {
+  if (!canEnterDay(day)) {
+    $("navNote").textContent = isTravelDay(day) && !isTravelUnlocked()
+      ? "旅遊課程要先通過 Day 70 階段考（80 分）。"
+      : `Day ${day} 尚未解鎖，請先完成 Day ${nextDayForTrack(day)} 並達到 ${requiredScoreForDay(nextDayForTrack(day))} 分。`;
+    return false;
+  }
+  if (activeRecorder) stopActiveRecording();
+  courseTrack = isTravelDay(day) ? "travel" : "main";
+  localStorage.setItem(COURSE_TRACK_KEY, courseTrack);
+  currentDay = day;
+  render(currentDay);
+  return true;
+}
 const PHASE_NAMES = { 1: "國小", 2: "國中", 3: "高中", 4: "旅遊" };
 
 // ---------- 角色聲音 ----------
@@ -96,7 +130,7 @@ function isDayPassed(day) {
 }
 function refreshProgressState() {
   const passed = [];
-  for (let day = 1; day <= TOTAL_DAYS; day += 1) if (isDayPassed(day)) passed.push(day);
+  for (let day = 1; day <= TRAVEL_END_DAY; day += 1) if (isDayPassed(day)) passed.push(day);
   let next = 1;
   while (next <= TOTAL_DAYS && isDayPassed(next)) next += 1;
   const finished = next > TOTAL_DAYS;
@@ -105,13 +139,17 @@ function refreshProgressState() {
   courseState.highestReachedDay = courseState.nextLearningDay;
   courseState.courseCompleted = finished;
   courseState.currentDay = courseState.nextLearningDay;
+  let travelNext = TRAVEL_START_DAY;
+  while (travelNext <= TRAVEL_END_DAY && isDayPassed(travelNext)) travelNext += 1;
+  courseState.travelCompleted = travelNext > TRAVEL_END_DAY;
+  courseState.travelNextDay = Math.min(travelNext, TRAVEL_END_DAY);
 }
 
 refreshProgressState();
-currentDay = courseState.nextLearningDay;
+restoreTrackDay();
 
 function gateForDay(day) {
-  return day > courseState.nextLearningDay ? courseState.nextLearningDay : null;
+  return canEnterDay(day) ? null : nextDayForTrack(day);
 }
 
 function saveCourseState() {
@@ -147,6 +185,10 @@ function reviewItemKey(type, prompt) {
   return `${type}:${normalizeEnglish(prompt)}`;
 }
 
+function reviewResultKey(item) {
+  return `${isTravelDay(Number(item.sourceDay)) ? "travel:" : ""}${reviewItemKey(item.type, item.prompt)}`;
+}
+
 function reviewItemsBetween(firstDay, lastDay) {
   const items = [];
   for (const lesson of COURSE_PACK) {
@@ -173,7 +215,8 @@ function spreadPick(items, count, seed) {
 }
 
 function weeklyQuizFor(day) {
-  const weekStart = Math.max(1, day - 6);
+  const firstDay = trackStart(day);
+  const weekStart = Math.max(firstDay, day - 6);
   const selected = [];
   const keys = new Set();
   const add = (item) => {
@@ -183,11 +226,11 @@ function weeklyQuizFor(day) {
   };
   spreadPick(reviewItemsBetween(weekStart, day), 7, day).forEach(add);
   const oldWrong = Object.values(courseState.wrongItems || {})
-    .filter((item) => !item.resolvedDay && Number(item.sourceDay) < weekStart)
+    .filter((item) => !item.resolvedDay && Number(item.sourceDay) >= firstDay && Number(item.sourceDay) < weekStart)
     .sort((a, b) => Number(b.wrongCount || 0) - Number(a.wrongCount || 0) || Number(b.lastWrongDay || 0) - Number(a.lastWrongDay || 0));
   oldWrong.slice(0, 2).forEach(add);
-  spreadPick(reviewItemsBetween(1, weekStart - 1).filter((item) => !keys.has(reviewItemKey(item.type, item.prompt))), 1, day + 3).forEach(add);
-  for (const item of reviewItemsBetween(1, day)) {
+  spreadPick(reviewItemsBetween(firstDay, weekStart - 1).filter((item) => !keys.has(reviewItemKey(item.type, item.prompt))), 1, day + 3).forEach(add);
+  for (const item of reviewItemsBetween(firstDay, day)) {
     if (selected.length >= 10) break;
     add(item);
   }
@@ -195,7 +238,7 @@ function weeklyQuizFor(day) {
 }
 
 function recordReviewResult(item, correct, day) {
-  const key = reviewItemKey(item.type, item.prompt);
+  const key = reviewResultKey(item);
   const old = courseState.wrongItems[key];
   if (!correct) {
     courseState.wrongItems[key] = {
@@ -212,16 +255,17 @@ function renderWeeklyReview(day) {
   const isReviewDay = day % 7 === 0;
   box.classList.toggle("hidden", !isReviewDay);
   if (!isReviewDay) return;
-  const weekStart = Math.max(1, day - 6);
+  const firstDay = trackStart(day);
+  const weekStart = Math.max(firstDay, day - 6);
   const scores = [];
   for (let value = weekStart; value <= day; value += 1) {
     const score = Number(courseState.checkScores[value]);
     if (Number.isFinite(score)) scores.push(score);
   }
   const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null;
-  const unresolved = Object.values(courseState.wrongItems || {}).filter((item) => !item.resolvedDay && Number(item.sourceDay) <= day);
-  const resolved = Object.values(courseState.wrongItems || {}).filter((item) => Number(item.resolvedDay) >= weekStart && Number(item.resolvedDay) <= day);
-  $("weeklyReviewRange").textContent = `Day 1～${day}`;
+  const unresolved = Object.values(courseState.wrongItems || {}).filter((item) => !item.resolvedDay && Number(item.sourceDay) >= firstDay && Number(item.sourceDay) <= day);
+  const resolved = Object.values(courseState.wrongItems || {}).filter((item) => Number(item.sourceDay) >= firstDay && Number(item.sourceDay) <= day && Number(item.resolvedDay) >= weekStart && Number(item.resolvedDay) <= day);
+  $("weeklyReviewRange").textContent = `Day ${firstDay}～${day}`;
   $("weeklySummary").innerHTML = `
     <div><b>${scores.length}</b><span>本週已測天數</span></div>
     <div><b>${average === null ? "—" : average}</b><span>本週平均分</span></div>
@@ -250,18 +294,28 @@ function renderWeeklyReview(day) {
 const $ = (id) => document.getElementById(id);
 
 function updateProgressUi(day) {
+  const travel = isTravelDay(day);
+  const first = trackStart(day);
+  const last = trackEnd(day);
+  const next = nextDayForTrack(day);
+  const completed = travel ? courseState.travelCompleted : courseState.courseCompleted;
   $("dayBadge").textContent = "Day " + day;
   $("dayJumpInput").value = day;
-  $("dayTotal").textContent = `／${TOTAL_DAYS}`;
-  $("dayLimitNote").textContent = `可到 Day ${courseState.courseCompleted ? TOTAL_DAYS : courseState.nextLearningDay}`;
-  $("progressFill").style.width = Math.max(1, (day / TOTAL_DAYS) * 100) + "%";
-  $("progressNote").textContent = courseState.courseCompleted
-    ? `第 ${day} 天 / 課程已完成`
-    : `第 ${day} 天 / 正式進度 Day ${courseState.nextLearningDay}`;
-  $("prevDay").disabled = day <= 1;
-  $("nextDay").disabled = day >= TOTAL_DAYS;
-  $("nextDay").classList.toggle("locked", day >= courseState.nextLearningDay && !courseState.courseCompleted);
-  $("nextDay").setAttribute("aria-disabled", day >= courseState.nextLearningDay && !courseState.courseCompleted ? "true" : "false");
+  $("dayJumpInput").max = TRAVEL_END_DAY;
+  $("dayTotal").textContent = `／${last}`;
+  $("dayLimitNote").textContent = `可到 Day ${completed ? last : next}`;
+  $("progressFill").style.width = Math.max(1, ((day - first + 1) / (last - first + 1)) * 100) + "%";
+  $("progressNote").textContent = travel
+    ? (completed ? "旅遊課程已完成" : `第 ${day} 天 / 旅遊進度 Day ${next}`)
+    : (completed ? `第 ${day} 天 / 課程已完成` : `第 ${day} 天 / 正式進度 Day ${next}`);
+  $("prevDay").disabled = day <= first || !canEnterDay(day - 1);
+  $("nextDay").disabled = day >= last;
+  const locked = day < last && !canEnterDay(day + 1);
+  $("nextDay").classList.toggle("locked", locked);
+  $("nextDay").setAttribute("aria-disabled", locked ? "true" : "false");
+  $("courseTracks").querySelectorAll("button").forEach((button) => {
+    button.setAttribute("aria-pressed", button.dataset.track === (travel ? "travel" : "main") ? "true" : "false");
+  });
 }
 
 function render(day) {
@@ -647,7 +701,7 @@ async function injectNewWords(d) {
 
   const byId = new Map([...cloudItems, ...localItems].map((item) => [item.id, item]));
   const items = [...byId.values()];
-  const folderName = `三個月課程 Day ${d.day}`;
+  const folderName = `${isTravelDay(d.day) ? "旅遊課程" : "三個月課程"} Day ${d.day}`;
   const folders = [...cloudFolders, ...localFolders].filter((folder, index, list) =>
     list.findIndex((other) => other.id === folder.id) === index);
   let folder = folders.find((item) => item.name === folderName);
@@ -762,7 +816,7 @@ $("submitWeeklyBtn").addEventListener("click", () => {
     if (correct) correctCount += 1;
     markAnswer(input, correct, item.answer);
     recordReviewResult(item, correct, currentDay);
-    details.push({ key: reviewItemKey(item.type, item.prompt), correct });
+    details.push({ key: reviewResultKey(item), correct });
   }
   const score = Math.round(correctCount / rows.length * 100);
   courseState.weeklyScores[currentDay] = Math.max(Number(courseState.weeklyScores[currentDay]) || 0, score);
@@ -774,7 +828,9 @@ $("submitWeeklyBtn").addEventListener("click", () => {
   $("weeklyResult").textContent = phasePractice
     ? `累積複習測驗 ${score} 分，最高 ${courseState.weeklyScores[currentDay]} 分；本日需完成下方階段考並達到 80 分。`
     : passed
-      ? `累積週考 ${score} 分，最高 ${courseState.weeklyScores[currentDay]} 分，已達 80 分並解鎖下一天。`
+      ? (currentDay === TRAVEL_END_DAY
+        ? `累積週考 ${score} 分，最高 ${courseState.weeklyScores[currentDay]} 分，旅遊課程已完成。`
+        : `累積週考 ${score} 分，最高 ${courseState.weeklyScores[currentDay]} 分，已達 80 分並解鎖下一天。`)
       : `累積週考 ${score} 分，最高 ${courseState.weeklyScores[currentDay]} 分；未達 80 分，錯題已加入下一次複習。`;
   updateProgressUi(currentDay);
 });
@@ -908,33 +964,23 @@ $("prevDay").addEventListener("click", () => goDay(-1));
 $("nextDay").addEventListener("click", () => goDay(1));
 function goDay(delta) {
   const target = currentDay + delta;
-  if (target < 1 || target > TOTAL_DAYS) return;
-  if (activeRecorder) stopActiveRecording();
-  if (!courseState.courseCompleted && target > courseState.nextLearningDay) {
-    const needed = requiredScoreForDay(courseState.nextLearningDay);
-    $("navNote").textContent = `請先完成 Day ${courseState.nextLearningDay} 並達到 ${needed} 分。`;
-    return;
-  }
-  currentDay = target;
-  render(currentDay);
+  if (target < trackStart(currentDay) || target > trackEnd(currentDay)) return;
+  enterDay(target);
 }
 
 function jumpToDay() {
-  const raw = $("dayJumpInput").value.trim();
-  const target = Number(raw);
-  if (!Number.isInteger(target) || target < 1 || target > TOTAL_DAYS) {
-    $("navNote").textContent = `請輸入 1～${TOTAL_DAYS} 的整數天數。`;
+  const target = Number($("dayJumpInput").value.trim());
+  if (!Number.isInteger(target) || target < 1 || target > TRAVEL_END_DAY) {
+    $("navNote").textContent = `請輸入 1～${TRAVEL_END_DAY} 的整數天數。`;
     $("dayJumpInput").value = currentDay;
     return;
   }
-  if (!courseState.courseCompleted && target > courseState.nextLearningDay) {
-    $("navNote").textContent = `Day ${target} 尚未解鎖，請先完成 Day ${courseState.nextLearningDay}。`;
-    $("dayJumpInput").value = currentDay;
-    return;
-  }
-  currentDay = target;
-  render(currentDay);
+  if (!enterDay(target)) $("dayJumpInput").value = currentDay;
 }
+
+$("courseTracks").querySelectorAll("button").forEach((button) => {
+  button.addEventListener("click", () => enterDay(button.dataset.track === "travel" ? courseState.travelNextDay : courseState.nextLearningDay));
+});
 
 $("dayJumpBtn").addEventListener("click", jumpToDay);
 $("dayJumpInput").addEventListener("keydown", (event) => {
@@ -1320,7 +1366,7 @@ async function initCourseFirebase() {
         refreshProgressState();
         localStorage.setItem("my_vocab_items_v1", JSON.stringify(merged.items || []));
         localStorage.setItem("my_vocab_folders_v1", JSON.stringify(merged.folders || []));
-        currentDay = courseState.nextLearningDay;
+        restoreTrackDay();
         await ref.set({ items: merged.items, folders: merged.folders, course: courseState }, { merge: true });
         localStorage.setItem(COURSE_STATE_KEY, JSON.stringify(courseState));
         localStorage.setItem("course_day", courseState.nextLearningDay);

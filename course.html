@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="icon-192.png" />
   <title>我不要再當英文小白</title>
   <link rel="stylesheet" href="style.css" />
-  <link rel="stylesheet" href="course.css?v=1.25.0" />
+  <link rel="stylesheet" href="course.css?v=1.26.1" />
 </head>
 <body>
   <header class="app-header">
@@ -25,9 +25,11 @@
   <!-- ── 進度列 ────────────────────────────────── -->
   <div class="course-bar">
     <div class="course-bar-main">
+      <a href="index.html" class="home-link" id="homeLink" title="回主頁">🏠 回主頁</a>
       <button class="day-nav" id="prevDay" title="前一天">‹</button>
-      <label class="day-jump"><span>Day</span><input id="dayJumpInput" type="number" min="1" max="91" inputmode="numeric" value="1" aria-label="輸入課程天數" /></label>
+      <label class="day-jump"><span>Day</span><input id="dayJumpInput" type="number" min="1" max="91" inputmode="numeric" value="1" aria-label="輸入課程天數" /><span id="dayTotal"></span></label>
       <button class="day-go" id="dayJumpBtn" type="button">前往</button>
+      <span id="dayLimitNote" class="day-limit"></span>
       <span class="day-badge hidden" id="dayBadge">Day 1</span>
       <span class="phase-tag" id="phaseTag"></span>
       <button class="day-nav" id="nextDay" title="下一天">›</button>
@@ -63,8 +65,15 @@
       <h2 class="course-h2">🎧 今日對話</h2>
       <div class="dlg-controls">
         <button class="btn-primary course-btn" id="playAllBtn">▶️ 整段播放</button>
+        <button id="driveLoopBtn" class="course-btn btn-ghost" type="button">🚗 開車循環</button>
         <button class="course-btn btn-ghost" id="stopBtn">⏹ 停止</button>
         <label class="dlg-toggle"><input type="checkbox" id="hideScript" /> 蓋住逐字稿</label>
+      </div>
+      <div id="driveLevels" class="drive-levels"></div>
+      <div class="drive-settings">
+        <label>從第 <input id="driveFrom" type="number" min="1" max="91" aria-label="從第幾課" /> 課</label>
+        <label>到第 <input id="driveTo" type="number" min="1" max="91" aria-label="到第幾課" /> 課 <span id="driveMaxNote" class="drive-max-note"></span></label>
+        <label>循環 <input id="driveCycles" type="number" min="1" max="99" aria-label="循環幾次" /> 次</label>
       </div>
       <div class="dlg-speed">
         <span>語速</span>
@@ -143,13 +152,21 @@
     </section>
 
     <div class="course-foot">
-      <a href="index.html" class="course-btn btn-ghost full">📖 去背單字本</a>
-      <p class="dev-copyright">© 何朋哲 · v1.25.0</p>
+      <a href="index.html" class="course-btn btn-ghost full">🏠 回主頁</a>
+      <p class="dev-copyright">© 何朋哲 · v1.26.1</p>
     </div>
 
   </main>
 
-  <script src="sync.js?v=1.25.0"></script>
+  <div id="driveOverlay" class="lock-overlay hidden" role="dialog" aria-modal="true" aria-label="開車循環播放">
+    <div id="driveDay" class="drive-day"></div>
+    <div id="drivePass" class="drive-status"></div>
+    <div id="driveCycle" class="drive-status"></div>
+    <div id="driveText" class="lock-current"></div>
+    <button id="driveStopBtn" class="btn-primary" type="button">⏹ 停止播放</button>
+  </div>
+
+  <script src="sync.js?v=1.26.1"></script>
   <script src="speech.js?v=1.20.0"></script>
   <script src="starter-pack.js"></script>
   <script src="pack-jhs1.js"></script>
@@ -165,6 +182,7 @@
   <script src="course-phonetics.js?v=1.20.0"></script>
   <script src="course-pack-finalize.js?v=1.20.0"></script>
   <script src="course-word-groups.js?v=1.23.0"></script>
-  <script src="course.js?v=1.25.0"></script>
+  <script src="course-dialogue-zh.js?v=1.26.1"></script>
+  <script src="course.js?v=1.26.1"></script>
 </body>
 </html>

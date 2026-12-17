@@ -2,6 +2,7 @@
 // Day 1–91 課程頁：對話播放、測驗、錄音、階段擋關與跨裝置同步。
 
 const TOTAL_DAYS = 91;
+const PHASE_NAMES = { 1: "國小", 2: "國中", 3: "高中", 4: "旅遊" };
 
 // ---------- 角色聲音 ----------
 // 對話有兩個角色時，聽起來要分得出誰在講。裝置有兩個以上英文語音就用不同音色，
@@ -133,6 +134,15 @@ function dayData(day) {
   return COURSE_PACK.find((d) => d.day === day) || null;
 }
 
+function dialogueEnglishText(line) {
+  return String(line.en);
+}
+
+function dialogueEnglishHtml(line) {
+  return dialogueEnglishText(line).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function reviewItemKey(type, prompt) {
   return `${type}:${normalizeEnglish(prompt)}`;
 }
@@ -242,6 +252,8 @@ const $ = (id) => document.getElementById(id);
 function updateProgressUi(day) {
   $("dayBadge").textContent = "Day " + day;
   $("dayJumpInput").value = day;
+  $("dayTotal").textContent = `／${TOTAL_DAYS}`;
+  $("dayLimitNote").textContent = `可到 Day ${courseState.courseCompleted ? TOTAL_DAYS : courseState.nextLearningDay}`;
   $("progressFill").style.width = Math.max(1, (day / TOTAL_DAYS) * 100) + "%";
   $("progressNote").textContent = courseState.courseCompleted
     ? `第 ${day} 天 / 課程已完成`
@@ -286,7 +298,7 @@ function render(day) {
     return;
   }
 
-  const phaseName = { 1: "國小", 2: "國中", 3: "高中" }[d.phase];
+  const phaseName = PHASE_NAMES[d.phase];
   $("phaseTag").textContent = `Phase ${d.phase} · ${phaseName} · W${d.week}`;
   $("todayTitle").textContent = d.title;
   $("sceneNote").textContent = d.scene || "";
@@ -295,7 +307,7 @@ function render(day) {
   $("dialogue").innerHTML = d.dialogue.map((l, i) => `
     <div class="dlg-line" data-i="${i}">
       <span class="dlg-who who-${l.v}">${l.who}</span>
-      <span class="dlg-en">${l.en}</span>
+      <span class="dlg-en">${dialogueEnglishHtml(l)}</span>
       <button class="icon-btn speak-btn" title="唸這句">🔊</button>
     </div>`).join("");
 
@@ -594,7 +606,7 @@ function chineseAnswers(value) {
   const raw = String(value || "").toLowerCase().trim();
   const noNote = raw.replace(/[（(][^）)]*[）)]/g, "").trim();
   return [raw, noNote]
-    .flatMap((s) => s.split(/[；;、，,／/]/))
+    .flatMap((s) => [s, ...s.split(/[；;、，,／/]/)])
     .map((s) => s.replace(/\s+/g, "").trim()).filter(Boolean);
 }
 
@@ -939,32 +951,229 @@ $speed.addEventListener("input", () => {
   $speedVal.textContent = speechRate.toFixed(1) + "×";
 });
 
-// 整段播放 / 停止
+// ---------- 開車循環：純資料順序 ----------
+function* driveSteps(from, to, cycles) {
+  for (let cycle = 1; cycle <= cycles; cycle += 1) {
+    for (let day = from; day <= to; day += 1) {
+      const lesson = dayData(day);
+      for (let pass = 1; pass <= 4; pass += 1) {
+        for (let index = 0; index < lesson.dialogue.length; index += 1) {
+          const line = lesson.dialogue[index];
+          yield { cycle, day, pass, lang: "en", text: dialogueEnglishText(line), role: line.v, index };
+          if (pass <= 2) yield { cycle, day, pass, lang: "zh", text: COURSE_DIALOGUE_ZH[day][index], role: line.v, index };
+        }
+      }
+    }
+  }
+}
+
+// ---------- 開車循環：設定與播放 ----------
+const DRIVE_SETTINGS_KEY = "drive_loop_v1";
+let driveSession = 0;
+let drivePlaying = false;
+let driveWakeLock = null;
+let driveWakeRequest = null;
+let driveSpeech = null;
+let driveFinishSpeech = null;
+
+function driveLevels() {
+  const phases = new Map();
+  for (const lesson of COURSE_PACK) {
+    const level = String(lesson.phase);
+    const range = phases.get(level) || { level, name: PHASE_NAMES[lesson.phase] || `程度 ${lesson.phase}`, from: lesson.day, to: lesson.day };
+    range.from = Math.min(range.from, lesson.day);
+    range.to = Math.max(range.to, lesson.day);
+    phases.set(level, range);
+  }
+  const levels = [...phases.values()].sort((a, b) => a.from - b.from);
+  const days = COURSE_PACK.map((lesson) => lesson.day);
+  return [...levels, { level: "all", name: "全部", from: Math.min(...days), to: Math.max(...days) }];
+}
+let driveLevel = "all";
+function normalizeDriveSettings(values) {
+  const levels = driveLevels();
+  let range;
+  if (values.level === undefined) {
+    range = levels.find((item) => item.level !== "all" &&
+      String(values.from ?? "").trim() && String(values.to ?? "").trim() &&
+      Number(values.from) >= item.from && Number(values.from) <= item.to &&
+      Number(values.to) >= item.from && Number(values.to) <= item.to);
+  } else range = levels.find((item) => item.level === String(values.level));
+  range = range || levels.at(-1);
+  const clamp = (value, min, max, fallback) => {
+    const number = Number(value);
+    return String(value ?? "").trim() === "" || Number.isNaN(number)
+      ? fallback : Math.min(max, Math.max(min, Math.trunc(number)));
+  };
+  let from = clamp(values.from, range.from, range.to, range.from);
+  let to = clamp(values.to, range.from, range.to, range.to);
+  if (from > to) [from, to] = [to, from];
+  return { level: range.level, from, to, cycles: clamp(values.cycles, 1, 99, 1) };
+}
+function setDriveInputs(settings) {
+  driveLevel = settings.level;
+  const range = driveLevels().find((item) => item.level === driveLevel);
+  for (const id of ["driveFrom", "driveTo"]) {
+    $(id).min = range.from;
+    $(id).max = range.to;
+  }
+  $("driveFrom").value = settings.from;
+  $("driveTo").value = settings.to;
+  $("driveCycles").value = settings.cycles;
+  $("driveMaxNote").textContent = `最多到第 ${range.to} 課`;
+  $("driveLevels").querySelectorAll("button").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.level === driveLevel));
+  });
+}
+function saveDriveSettings() {
+  const settings = normalizeDriveSettings({ level: driveLevel, from: $("driveFrom").value, to: $("driveTo").value, cycles: $("driveCycles").value });
+  setDriveInputs(settings);
+  try { localStorage.setItem(DRIVE_SETTINGS_KEY, JSON.stringify(settings)); } catch { /* 儲存或讀取失敗時仍使用本機設定。 */ }
+  return settings;
+}
+function loadDriveSettings() {
+  const levels = driveLevels();
+  const range = levels.find((item) => item.level === String(dayData(currentDay)?.phase)) || levels.at(-1);
+  let settings = { level: range.level, from: range.from, to: range.to, cycles: 2 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRIVE_SETTINGS_KEY) || "null");
+    if (saved && typeof saved === "object") settings = saved;
+  } catch { /* 儲存或讀取失敗時仍使用本機設定。 */ }
+  $("driveLevels").innerHTML = levels.map((item) =>
+    `<button type="button" class="course-btn btn-ghost" data-level="${item.level}" aria-pressed="false">${item.name} ${item.from}～${item.to}</button>`).join("");
+  $("driveLevels").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
+    const selected = levels.find((item) => item.level === button.dataset.level);
+    setDriveInputs(normalizeDriveSettings({ ...selected, cycles: $("driveCycles").value }));
+    saveDriveSettings();
+  }));
+  setDriveInputs(normalizeDriveSettings(settings));
+}
+async function acquireDriveWakeLock(session) {
+  if (!navigator.wakeLock || document.visibilityState === "hidden" || !drivePlaying || session !== driveSession || driveWakeLock) return;
+  if (driveWakeRequest === session) return;
+  driveWakeRequest = session;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (!drivePlaying || session !== driveSession || document.visibilityState === "hidden") {
+      await lock.release();
+      return;
+    }
+    driveWakeLock = lock;
+    lock.addEventListener("release", () => { if (driveWakeLock === lock) driveWakeLock = null; });
+  } catch { /* 裝置拒絕保持亮著時仍繼續播放。 */ }
+  finally { if (driveWakeRequest === session) driveWakeRequest = null; }
+}
+function stopDriveLoop() {
+  driveSession += 1;
+  drivePlaying = false;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  if (driveFinishSpeech) driveFinishSpeech();
+  $("driveOverlay").classList.add("hidden");
+  const lock = driveWakeLock;
+  driveWakeLock = null;
+  if (lock) Promise.resolve(lock.release()).catch(() => {});
+}
+function speakDriveStep(step, session) {
+  return new Promise((resolve) => {
+    if (!drivePlaying || session !== driveSession) { resolve(); return; }
+    const { voice, rate } = step.lang === "en" ? voiceFor(step.role) : { voice: getZhVoice(), rate: speechRate };
+    const utterance = new SpeechSynthesisUtterance(step.text);
+    if (voice) utterance.voice = voice;
+    utterance.lang = step.lang === "en" ? ((voice && voice.lang) || "en-US") : "zh-TW";
+    utterance.rate = rate;
+    // 保留參照，防止背景播放收不到結束事件而永久停住。
+    driveSpeech = utterance;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      utterance.onend = utterance.onerror = null;
+      if (driveSpeech === utterance) driveSpeech = null;
+      if (driveFinishSpeech === finish) driveFinishSpeech = null;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (drivePlaying && session === driveSession) window.speechSynthesis.cancel();
+      finish();
+    }, Math.max(15000, step.text.length * 650 / Math.max(0.5, rate) + 8000));
+    utterance.onend = utterance.onerror = finish;
+    driveFinishSpeech = finish;
+    try { window.speechSynthesis.speak(utterance); } catch { finish(); }
+  });
+}
+async function startDriveLoop() {
+  if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+    alert("這台裝置不支援語音發音功能。");
+    return;
+  }
+  const settings = saveDriveSettings();
+  stopAllPlayback();
+  stopDriveLoop();
+  const session = ++driveSession;
+  drivePlaying = true;
+  $("driveOverlay").classList.remove("hidden");
+  acquireDriveWakeLock(session);
+  let previous = null;
+  try {
+    for (const step of driveSteps(settings.from, settings.to, settings.cycles)) {
+      if (!drivePlaying || session !== driveSession) return;
+      if (previous) {
+        const changedLesson = step.day !== previous.day || step.cycle !== previous.cycle;
+        await new Promise((resolve) => setTimeout(resolve, changedLesson ? 1000 : 350));
+        if (!drivePlaying || session !== driveSession) return;
+      }
+      $("driveDay").textContent = `第 ${step.day} 課`;
+      $("drivePass").textContent = `第 ${step.pass}／4 遍・${step.pass <= 2 ? "英文＋中文" : "只播英文"}`;
+      $("driveCycle").textContent = `第 ${step.cycle}／${settings.cycles} 次循環`;
+      $("driveText").textContent = step.text;
+      await speakDriveStep(step, session);
+      if (!drivePlaying || session !== driveSession) return;
+      previous = step;
+    }
+  } finally { if (session === driveSession) stopDriveLoop(); }
+}
+loadDriveSettings();
+for (const id of ["driveFrom", "driveTo", "driveCycles"]) $(id).addEventListener("change", saveDriveSettings);
+$("driveLoopBtn").addEventListener("click", startDriveLoop);
+$("driveStopBtn").addEventListener("click", stopDriveLoop);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && drivePlaying) acquireDriveWakeLock(driveSession);
+});
+
+// 整段播放 / 停止：取消後舊迴圈不可更新畫面或進度。
 let playing = false;
+let playSession = 0;
+function stopAllPlayback() {
+  playing = false;
+  playSession += 1;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  document.querySelectorAll(".dlg-line.speaking").forEach((line) => line.classList.remove("speaking"));
+}
 $("playAllBtn").addEventListener("click", async () => {
   if (playing) return;
+  stopDriveLoop();
   const d = dayData(currentDay);
   if (!d) return;
+  const session = ++playSession;
   playing = true;
   const lines = [...document.querySelectorAll(".dlg-line")];
   for (const line of lines) {
-    if (!playing) break;
-    const { voice, rate } = voiceFor(d.dialogue[+line.dataset.i].v);
+    if (!playing || session !== playSession) return;
+    const entry = d.dialogue[+line.dataset.i];
+    const { voice, rate } = voiceFor(entry.v);
     line.classList.add("speaking");
     line.scrollIntoView({ block: "center", behavior: "smooth" });
-    await speakAsync(line.querySelector(".dlg-en").textContent, voice, "en-US", rate);
+    await speakAsync(dialogueEnglishText(entry), voice, "en-US", rate);
+    if (!playing || session !== playSession) return;
     line.classList.remove("speaking");
-    if (!playing) break;
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    if (!playing || session !== playSession) return;
   }
   playing = false;
   markSlotDone("listen");
 });
-$("stopBtn").addEventListener("click", () => {
-  playing = false;
-  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-  document.querySelectorAll(".dlg-line.speaking").forEach((l) => l.classList.remove("speaking"));
-});
+$("stopBtn").addEventListener("click", () => { stopAllPlayback(); stopDriveLoop(); });
 
 // 蓋住逐字稿
 $("hideScript").addEventListener("change", () => {

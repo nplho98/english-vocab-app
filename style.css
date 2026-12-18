@@ -336,6 +336,9 @@ body {
 .lock-status { font-size: 1.2rem; color: #cbd5e1; }
 .lock-status:empty { display: none; }
 .lock-overlay.drive .lock-unlock { min-height: 88px; width: 80vw; max-width: 640px; font-size: 1.6rem; }
+.lock-speed { display: none; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; font-size: 1.2rem; }
+.lock-overlay.drive .lock-speed { display: flex; }
+.lock-speed button { min-height: 64px; min-width: 130px; font-size: 1.2rem; }
 .loop-cycles { display: flex; align-items: center; gap: 4px; font-size: 0.95rem; color: var(--muted); white-space: nowrap; }
 .loop-cycles input { width: 52px; padding: 8px 4px; border: 1px solid var(--border); border-radius: 8px; font: inherit; text-align: center; }
 

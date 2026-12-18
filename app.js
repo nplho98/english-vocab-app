@@ -635,7 +635,7 @@ async function speakItemFull(it) {
   }
 }
 
-// ---- 單字本開車循環：每段英文念 3 遍、中文 1 遍；單字→例句→回覆句，播完設定次數自動停 ----
+// ---- 單字本開車循環：每段英文念 2 遍、中文 1 遍；單字→例句→回覆句，播完設定次數自動停 ----
 const WORD_LOOP_CYCLES_KEY = "word_loop_cycles_v1";
 const WORD_LOOP_GAP_MS = 1000;
 let wordLoopSession = 0;
@@ -649,7 +649,7 @@ function* wordDriveSteps(list, cycles) {
       const it = list[index];
       for (const [en, zh] of [[it.text, it.zh], [it.example, it.exampleZh], [it.reply, it.replyZh]]) {
         if (!en) continue;
-        for (let repeat = 0; repeat < 3; repeat += 1) yield { cycle, index, id: it.id, lang: "en", text: en };
+        for (let repeat = 0; repeat < 2; repeat += 1) yield { cycle, index, id: it.id, lang: "en", text: en };
         if (zh) yield { cycle, index, id: it.id, lang: "zh", text: zh };
       }
     }
@@ -1045,14 +1045,22 @@ function render() {
 $search.addEventListener("input", render);
 
 // 語速滑桿：即時套用到單筆播放與循環播放
-function applySpeedLabel() { $speedVal.textContent = speechRate.toFixed(1) + "×"; }
-$speed.value = speechRate;
-applySpeedLabel();
-$speed.addEventListener("input", () => {
-  speechRate = parseFloat($speed.value);
+// 查詢頁、單字本兩個滑桿與鎖定畫面快慢鈕共用同一個語速；循環播放中改了，下一句生效
+const $bookSpeed = document.getElementById("bookSpeed");
+const $bookSpeedVal = document.getElementById("bookSpeedVal");
+const $lockSpeedVal = document.getElementById("lockSpeedVal");
+function setSpeechRate(value) {
+  const n = Number(value);
+  speechRate = Number.isFinite(n) ? Math.min(1.5, Math.max(0.5, Math.round(n * 10) / 10)) : 1;
   localStorage.setItem("speech_rate", speechRate);
-  applySpeedLabel();
-});
+  $speed.value = $bookSpeed.value = speechRate;
+  $speedVal.textContent = $bookSpeedVal.textContent = $lockSpeedVal.textContent = speechRate.toFixed(1) + "×";
+}
+setSpeechRate(speechRate);
+$speed.addEventListener("input", () => setSpeechRate($speed.value));
+$bookSpeed.addEventListener("input", () => setSpeechRate($bookSpeed.value));
+document.getElementById("lockSlower").addEventListener("click", () => setSpeechRate(speechRate - 0.1));
+document.getElementById("lockFaster").addEventListener("click", () => setSpeechRate(speechRate + 0.1));
 
 // 語音選單事件
 $enVoice.addEventListener("change", () => {

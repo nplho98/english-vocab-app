@@ -998,15 +998,33 @@ $speed.addEventListener("input", () => {
 });
 
 // ---------- 開車循環：純資料順序 ----------
-function* driveSteps(from, to, cycles) {
+function* driveSteps(from, to, cycles, options = {}) {
+  const { sentenceRepeats, shadowSeconds, wholeRepeats } = normalizeDriveSettings(options);
   for (let cycle = 1; cycle <= cycles; cycle += 1) {
     for (let day = from; day <= to; day += 1) {
       const lesson = dayData(day);
-      for (let pass = 1; pass <= 4; pass += 1) {
+      const base = { cycle, day, total: lesson.dialogue.length };
+      yield { ...base, kind: "intro", lang: "zh", title: lesson.title,
+        scene: cycle === 1 ? lesson.scene : "",
+        text: `第 ${day} 課。${lesson.title}${cycle === 1 ? `。${lesson.scene}` : ""}`, waitMs: 1000 };
+      for (let index = 0; index < lesson.dialogue.length; index += 1) {
+        const line = lesson.dialogue[index];
+        const sentence = { ...base, index, role: line.v, translation: COURSE_DIALOGUE_ZH[day][index] };
+        yield { ...sentence, kind: "translation", lang: "zh", text: sentence.translation, waitMs: 1000 };
+        for (let repeat = 1; repeat <= sentenceRepeats; repeat += 1) {
+          const last = index === lesson.dialogue.length - 1 && repeat === sentenceRepeats && wholeRepeats === 0;
+          yield { ...sentence, kind: "sentence", lang: "en", text: dialogueEnglishText(line),
+            repeat, repeats: sentenceRepeats, shadow: shadowSeconds > 0,
+            waitMs: shadowSeconds > 0 ? shadowSeconds * 1000 : 350,
+            transitionMs: last && (day < to || cycle < cycles) ? 1000 : 0 };
+        }
+      }
+      for (let repeat = 1; repeat <= wholeRepeats; repeat += 1) {
         for (let index = 0; index < lesson.dialogue.length; index += 1) {
           const line = lesson.dialogue[index];
-          yield { cycle, day, pass, lang: "en", text: dialogueEnglishText(line), role: line.v, index };
-          if (pass <= 2) yield { cycle, day, pass, lang: "zh", text: COURSE_DIALOGUE_ZH[day][index], role: line.v, index };
+          const last = repeat === wholeRepeats && index === lesson.dialogue.length - 1;
+          yield { ...base, kind: "whole", lang: "en", text: dialogueEnglishText(line), role: line.v,
+            index, repeat, repeats: wholeRepeats, waitMs: last ? (day < to || cycle < cycles ? 1000 : 0) : 350 };
         }
       }
     }
@@ -1021,6 +1039,7 @@ let driveWakeLock = null;
 let driveWakeRequest = null;
 let driveSpeech = null;
 let driveFinishSpeech = null;
+let driveFinishWait = null;
 
 function driveLevels() {
   const phases = new Map();
@@ -1049,12 +1068,23 @@ function normalizeDriveSettings(values) {
   const clamp = (value, min, max, fallback) => {
     const number = Number(value);
     return String(value ?? "").trim() === "" || Number.isNaN(number)
-      ? fallback : Math.min(max, Math.max(min, Math.trunc(number)));
+      ? fallback : Math.min(max, Math.max(min, Math.round(number)));
   };
   let from = clamp(values.from, range.from, range.to, range.from);
   let to = clamp(values.to, range.from, range.to, range.to);
   if (from > to) [from, to] = [to, from];
-  return { level: range.level, from, to, cycles: clamp(values.cycles, 1, 99, 1) };
+  return { level: range.level, from, to, cycles: clamp(values.cycles, 1, 99, 1),
+    sentenceRepeats: clamp(values.sentenceRepeats, 1, 5, 2),
+    shadowSeconds: clamp(values.shadowSeconds, 0, 10, 3),
+    wholeRepeats: clamp(values.wholeRepeats, 0, 5, 1) };
+}
+function driveOptionValues() {
+  return Object.fromEntries(["sentenceRepeats", "shadowSeconds", "wholeRepeats"].map((id) => [id, $(id).value]));
+}
+function updateDriveSequence() {
+  const settings = normalizeDriveSettings(driveOptionValues());
+  $("sequence").textContent = `順序：情境介紹 → 每句中文 1 次、英文 ${settings.sentenceRepeats} 次` +
+    (settings.wholeRepeats > 0 ? ` → 整段只播英文 ${settings.wholeRepeats} 次` : "");
 }
 function setDriveInputs(settings) {
   driveLevel = settings.level;
@@ -1066,13 +1096,15 @@ function setDriveInputs(settings) {
   $("driveFrom").value = settings.from;
   $("driveTo").value = settings.to;
   $("driveCycles").value = settings.cycles;
+  for (const id of ["sentenceRepeats", "shadowSeconds", "wholeRepeats"]) $(id).value = settings[id];
+  updateDriveSequence();
   $("driveMaxNote").textContent = `最多到第 ${range.to} 課`;
   $("driveLevels").querySelectorAll("button").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.level === driveLevel));
   });
 }
 function saveDriveSettings() {
-  const settings = normalizeDriveSettings({ level: driveLevel, from: $("driveFrom").value, to: $("driveTo").value, cycles: $("driveCycles").value });
+  const settings = normalizeDriveSettings({ level: driveLevel, from: $("driveFrom").value, to: $("driveTo").value, cycles: $("driveCycles").value, ...driveOptionValues() });
   setDriveInputs(settings);
   try { localStorage.setItem(DRIVE_SETTINGS_KEY, JSON.stringify(settings)); } catch { /* 儲存或讀取失敗時仍使用本機設定。 */ }
   return settings;
@@ -1089,7 +1121,7 @@ function loadDriveSettings() {
     `<button type="button" class="course-btn btn-ghost" data-level="${item.level}" aria-pressed="false">${item.name} ${item.from}～${item.to}</button>`).join("");
   $("driveLevels").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
     const selected = levels.find((item) => item.level === button.dataset.level);
-    setDriveInputs(normalizeDriveSettings({ ...selected, cycles: $("driveCycles").value }));
+    setDriveInputs(normalizeDriveSettings({ ...selected, cycles: $("driveCycles").value, ...driveOptionValues() }));
     saveDriveSettings();
   }));
   setDriveInputs(normalizeDriveSettings(settings));
@@ -1114,6 +1146,8 @@ function stopDriveLoop() {
   drivePlaying = false;
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   if (driveFinishSpeech) driveFinishSpeech();
+  if (driveFinishWait) driveFinishWait();
+  $("drivePass").classList.remove("repeat-state");
   $("driveOverlay").classList.add("hidden");
   const lock = driveWakeLock;
   driveWakeLock = null;
@@ -1148,6 +1182,33 @@ function speakDriveStep(step, session) {
     try { window.speechSynthesis.speak(utterance); } catch { finish(); }
   });
 }
+function waitDriveStep(milliseconds, session) {
+  return new Promise((resolve) => {
+    if (!milliseconds || !drivePlaying || session !== driveSession) { resolve(); return; }
+    const finish = () => {
+      clearTimeout(timer);
+      if (driveFinishWait === finish) driveFinishWait = null;
+      resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    driveFinishWait = finish;
+  });
+}
+function renderDriveStep(step, settings) {
+  $("driveDay").textContent = `第 ${step.day} 課`;
+  $("driveCycle").textContent = `第 ${step.cycle}／${settings.cycles} 次循環`;
+  $("drivePass").classList.remove("repeat-state");
+  $("drivePass").textContent = step.kind === "intro" ? "情境介紹" : step.kind === "whole"
+    ? `整段英文・第 ${step.repeat}／${step.repeats} 次`
+    : `第 ${step.index + 1}／${step.total} 句・${step.lang === "zh" ? "中文" : `英文第 ${step.repeat}／${step.repeats} 次`}`;
+  $("driveTitle").textContent = step.kind === "intro" ? step.title : step.text;
+  $("driveTitle").className = step.kind === "intro" ? "scene-title" : "";
+  $("driveTitle").lang = step.lang === "en" ? "en" : "zh-Hant";
+  $("driveDetail").textContent = step.kind === "intro" ? step.scene : step.kind === "sentence" ? step.translation : "";
+  $("driveDetail").className = step.kind === "intro" ? "scene-description" : "translation";
+  $("driveDetail").hidden = !$("driveDetail").textContent;
+  $("driveText").scrollTop = 0;
+}
 async function startDriveLoop() {
   if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
     alert("這台裝置不支援語音發音功能。");
@@ -1160,27 +1221,27 @@ async function startDriveLoop() {
   drivePlaying = true;
   $("driveOverlay").classList.remove("hidden");
   acquireDriveWakeLock(session);
-  let previous = null;
   try {
-    for (const step of driveSteps(settings.from, settings.to, settings.cycles)) {
+    for (const step of driveSteps(settings.from, settings.to, settings.cycles, settings)) {
       if (!drivePlaying || session !== driveSession) return;
-      if (previous) {
-        const changedLesson = step.day !== previous.day || step.cycle !== previous.cycle;
-        await new Promise((resolve) => setTimeout(resolve, changedLesson ? 1000 : 350));
-        if (!drivePlaying || session !== driveSession) return;
-      }
-      $("driveDay").textContent = `第 ${step.day} 課`;
-      $("drivePass").textContent = `第 ${step.pass}／4 遍・${step.pass <= 2 ? "英文＋中文" : "只播英文"}`;
-      $("driveCycle").textContent = `第 ${step.cycle}／${settings.cycles} 次循環`;
-      $("driveText").textContent = step.text;
+      renderDriveStep(step, settings);
       await speakDriveStep(step, session);
       if (!drivePlaying || session !== driveSession) return;
-      previous = step;
+      if (step.shadow) {
+        $("drivePass").textContent = "換你念";
+        $("drivePass").classList.add("repeat-state");
+      }
+      await waitDriveStep(step.waitMs, session);
+      if (!drivePlaying || session !== driveSession) return;
+      $("drivePass").classList.remove("repeat-state");
+      await waitDriveStep(step.transitionMs, session);
+      if (!drivePlaying || session !== driveSession) return;
     }
   } finally { if (session === driveSession) stopDriveLoop(); }
 }
 loadDriveSettings();
-for (const id of ["driveFrom", "driveTo", "driveCycles"]) $(id).addEventListener("change", saveDriveSettings);
+for (const id of ["driveFrom", "driveTo", "driveCycles", "sentenceRepeats", "shadowSeconds", "wholeRepeats"]) $(id).addEventListener("change", saveDriveSettings);
+for (const id of ["sentenceRepeats", "shadowSeconds", "wholeRepeats"]) $(id).addEventListener("input", updateDriveSequence);
 $("driveLoopBtn").addEventListener("click", startDriveLoop);
 $("driveStopBtn").addEventListener("click", stopDriveLoop);
 document.addEventListener("visibilitychange", () => {

@@ -8,8 +8,8 @@
   <link rel="icon" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
   <title>我不要再當英文小白</title>
-  <link rel="stylesheet" href="style.css?v=1.29.2" />
-  <link rel="stylesheet" href="course.css?v=1.29.2" />
+  <link rel="stylesheet" href="style.css?v=1.30.0" />
+  <link rel="stylesheet" href="course.css?v=1.30.0" />
 </head>
 <body>
   <header class="app-header">
@@ -79,6 +79,13 @@
         <label>到第 <input id="driveTo" type="number" min="1" max="126" aria-label="到第幾課" /> 課 <span id="driveMaxNote" class="drive-max-note"></span></label>
         <label>循環 <input id="driveCycles" type="number" min="1" max="99" aria-label="循環幾次" /> 次</label>
       </div>
+      <fieldset class="play-options">
+        <legend>每課怎麼播</legend>
+        <label class="option-row" for="sentenceRepeats"><span>每句英文念</span><span class="option-value"><input id="sentenceRepeats" type="number" min="1" max="5" step="1" value="2" /> 次</span></label>
+        <label class="option-row" for="shadowSeconds"><span>每次念完等我跟讀</span><span class="option-value"><input id="shadowSeconds" type="number" min="0" max="10" step="1" value="3" /> 秒</span></label>
+        <label class="option-row" for="wholeRepeats"><span>最後整段英文連播</span><span class="option-value"><input id="wholeRepeats" type="number" min="0" max="5" step="1" value="1" aria-describedby="sequence" /> 次</span></label>
+        <p class="sequence" id="sequence" aria-live="polite"></p>
+      </fieldset>
       <div class="dlg-speed">
         <span>語速</span>
         <input type="range" id="courseSpeed" min="0.5" max="1.5" step="0.1" value="1" />
@@ -157,20 +164,20 @@
 
     <div class="course-foot">
       <a href="index.html" class="course-btn btn-ghost full">🏠 回主頁</a>
-      <p class="dev-copyright">© 何朋哲 · v1.29.2</p>
+      <p class="dev-copyright">© 何朋哲 · v1.30.0</p>
     </div>
 
   </main>
 
   <div id="driveOverlay" class="lock-overlay hidden" role="dialog" aria-modal="true" aria-label="開車循環播放">
     <div id="driveDay" class="drive-day"></div>
-    <div id="drivePass" class="drive-status"></div>
+    <div id="drivePass" class="drive-status play-state"></div>
     <div id="driveCycle" class="drive-status"></div>
-    <div id="driveText" class="lock-current"></div>
+    <div id="driveText" class="lock-current play-copy"><h3 id="driveTitle" class="scene-title"></h3><p id="driveDetail" class="scene-description"></p></div>
     <button id="driveStopBtn" class="btn-primary" type="button">⏹ 停止播放</button>
   </div>
 
-  <script src="sync.js?v=1.29.2"></script>
+  <script src="sync.js?v=1.30.0"></script>
   <script src="speech.js?v=1.20.0"></script>
   <script src="starter-pack.js"></script>
   <script src="pack-jhs1.js"></script>
@@ -181,13 +188,13 @@
   <script src="course-pack-p2a.js?v=1.20.0"></script>
   <script src="course-pack-p2b.js?v=1.20.0"></script>
   <script src="course-pack-p3.js?v=1.20.0"></script>
-  <script src="course-pack-travel.js?v=1.29.2"></script>
-  <script src="course-vocab-base.js?v=1.29.2"></script>
+  <script src="course-pack-travel.js?v=1.30.0"></script>
+  <script src="course-vocab-base.js?v=1.30.0"></script>
   <script src="course-vocab-extra.js?v=1.20.0"></script>
-  <script src="course-phonetics.js?v=1.29.2"></script>
+  <script src="course-phonetics.js?v=1.30.0"></script>
   <script src="course-pack-finalize.js?v=1.20.0"></script>
-  <script src="course-word-groups.js?v=1.29.2"></script>
-  <script src="course-dialogue-zh.js?v=1.29.2"></script>
-  <script src="course.js?v=1.29.2"></script>
+  <script src="course-word-groups.js?v=1.30.0"></script>
+  <script src="course-dialogue-zh.js?v=1.30.0"></script>
+  <script src="course.js?v=1.30.0"></script>
 </body>
 </html>
